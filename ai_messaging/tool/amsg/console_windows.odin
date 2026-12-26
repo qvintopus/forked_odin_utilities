@@ -13,3 +13,11 @@ ConsoleRead :: proc(buffer: []byte) -> (length: int, ok: bool) {
     count, error := os.read(os.stdin, buffer)
     return count, error == nil && count > 0
 }
+
+// A stopped process on Windows gets no signal to answer: nothing to install.
+ConsoleSignalsInstall :: proc() {
+}
+
+ConsoleTerminateRequested :: proc() -> bool {
+    return false
+}

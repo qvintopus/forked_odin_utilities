@@ -119,6 +119,7 @@ paste_overflow: bool
 
 main :: proc() {
     ConsoleUtf8()
+    ConsoleSignalsInstall()
     if len(os.args) == 2 && os.args[1] == "--mcp-bridge" {
         ai.McpServe()                                  // started by the agent's Claude Code: the channel as tools, nothing else on stdout
         return
@@ -1003,6 +1004,11 @@ Loop :: proc(m: ^ai.Messenger) {
     host_lost: bool                                      // the reopening is because the host went (not a person's --reconnect, not a dismissed agent)
     for {
         now: i64 = p2p.LinkNow()
+        if ConsoleTerminateRequested() {
+            ai.SessionClose(session, now)
+            if !idle { ai.MessengerClose(m) }
+            Exit(0)
+        }
         if m.demoted && reconnect_at == 0 {
             reconnect_at = now + 500
             Detail("another member started hosting this channel at the same moment: joining it as a guest")
