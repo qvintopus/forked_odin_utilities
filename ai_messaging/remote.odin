@@ -17,6 +17,7 @@ package ai_messaging
 
 import "core:crypto"
 import "core:fmt"
+import "base:runtime"
 import "core:os"
 import "core:strings"
 import "core:sync"
@@ -431,21 +432,67 @@ ShellKill :: proc(s: ^Session, job: ^ShellJob, tag: string) {
     os.remove(fmt.tprintf("%s/%s.txt", s.remote.folder, tag))
 }
 
+// Folders of earlier programs that were killed, not closed (RemoteShutdown removes the own one), are older than this when nobody uses them: a
+// running program touches its folder with every command, and makes it again when it is gone.
+REMOTE_FOLDER_STALE_DAYS :: 2
+
+// Removes the `amsg_remote_*` folders in `base` that nothing changed in for `max_age`.
+RemoteFoldersClean :: proc(base: string, max_age: time.Duration) -> int {
+    runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+    entries, error := os.read_all_directory_by_path(base, context.temp_allocator)
+    if error != nil {
+        return 0
+    }
+    removed: int
+    for entry in entries {
+        if entry.type == .Directory && strings.has_prefix(entry.name, "amsg_remote_") && time.since(entry.modification_time) > max_age {
+            if os.remove_all(entry.fullpath) == nil {
+                removed += 1
+            }
+        }
+    }
+    return removed
+}
+
 @(private)
 RemoteFolderMake :: proc(s: ^Session) -> bool {
     if s.remote.folder != "" {
-        return true
+        // swept away by somebody else's cleaning after a long quiet time: make it again
+        return os.exists(s.remote.folder) || os.make_directory_all(s.remote.folder, {.Read_User, .Write_User, .Execute_User}) == nil
     }
     base, _ := os.temp_directory(context.temp_allocator)
+    base = strings.trim_right(base, "/\\")
+    RemoteFoldersClean(base, REMOTE_FOLDER_STALE_DAYS * 24 * time.Hour)
     random: [4]byte
     crypto.rand_bytes(random[:])
-    folder: string = fmt.aprintf("%s/amsg_remote_%x", strings.trim_right(base, "/\\"), string(random[:]))
+    folder: string = fmt.aprintf("%s/amsg_remote_%x", base, string(random[:]))
     if !os.exists(folder) && os.make_directory_all(folder, {.Read_User, .Write_User, .Execute_User}) != nil {
         delete(folder)
         return false
     }
     s.remote.folder = folder
     return true
+}
+
+@(test)
+RemoteFoldersCleanTest :: proc(t: ^testing.T) {
+    base, _ := os.temp_directory(context.temp_allocator)
+    root: string = fmt.tprintf("%s/amsg_clean_test_%d", strings.trim_right(base, "/\\"), os.get_pid())
+    testing.expect(t, os.make_directory_all(root) == nil || os.exists(root))
+    defer os.remove_all(root)
+    old_folder: string = fmt.tprintf("%s/amsg_remote_old", root)
+    new_folder: string = fmt.tprintf("%s/amsg_remote_new", root)
+    other: string = fmt.tprintf("%s/other_old", root)
+    for path in ([]string{old_folder, new_folder, other}) {
+        testing.expect(t, os.make_directory_all(path) == nil || os.exists(path))
+    }
+    long_ago: time.Time = time.time_add(time.now(), -10 * 24 * time.Hour)
+    testing.expect(t, os.change_times(old_folder, long_ago, long_ago) == nil)
+    testing.expect(t, os.change_times(other, long_ago, long_ago) == nil)
+    testing.expect_value(t, RemoteFoldersClean(root, REMOTE_FOLDER_STALE_DAYS * 24 * time.Hour), 1)
+    testing.expect(t, !os.exists(old_folder), "an old scratch folder is removed")
+    testing.expect(t, os.exists(new_folder), "a fresh one stays (somebody may use it)")
+    testing.expect(t, os.exists(other), "a folder of another name is never touched")
 }
 
 @(private)
