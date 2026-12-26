@@ -2681,21 +2681,25 @@ ScreenSettingsPasswordWarningTest :: proc(t: ^testing.T) {
     folder: string = fmt.tprintf("%s/amsg_screen_warning_test", os.temp_dir(context.temp_allocator) or_else ".")
     os.remove_all(folder)
     os.set_env(SETTINGS_OVERRIDE, folder)
-    saved_current, saved_idle, saved_group := current, idle, remembered_group
+    saved_current, saved_idle, saved_group, saved_password := current, idle, remembered_group, remembered_password
     remembered_group = ""
+    remembered_password = ""                             // an earlier test that applied a group with a password left it: the page would fill it in and skip the popup
     defer {
         remembered_group = saved_group
+        remembered_password = saved_password
         os.unset_env(SETTINGS_OVERRIDE)
         os.remove_all(folder)
         current, idle = saved_current, saved_idle
         reopen_requested = false
         scr.settings_open = false
         scr.settings.warn_open, scr.settings.warned = false, false
+        scr.settings.filled = false                      // what it typed (a password) is not for the next test
         scr.terminal = {}
     }
     current = {name = "alice", lan = true, role = .AUTO}
     idle = true
     reopen_requested = false
+    scr.settings.filled = false                          // the page keeps what an earlier test typed ("secret") while its source is the same: fill it anew
     SettingsOpen()
     frame :: proc() {
         tui.TuiClear(&scr.terminal)
@@ -2779,10 +2783,12 @@ ScreenSettingsTest :: proc(t: ^testing.T) {
     folder: string = fmt.tprintf("%s/amsg_screen_settings_test", os.temp_dir(context.temp_allocator) or_else ".")
     os.remove_all(folder)
     os.set_env(SETTINGS_OVERRIDE, folder)                // applying saves the settings: not into the real ones
-    saved_current, saved_idle, saved_group := current, idle, remembered_group
+    saved_current, saved_idle, saved_group, saved_password := current, idle, remembered_group, remembered_password
     remembered_group = ""
+    remembered_password = ""                             // an earlier test that applied a group with a password left it: the page would fill it in and skip the popup
     defer {
         remembered_group = saved_group
+        remembered_password = saved_password
         os.unset_env(SETTINGS_OVERRIDE)
         os.remove_all(folder)
         current, idle = saved_current, saved_idle
@@ -2793,6 +2799,7 @@ ScreenSettingsTest :: proc(t: ^testing.T) {
     current = {name = "alice", lan = true, role = .AUTO}
     idle = true
     reopen_requested = false
+    scr.settings.filled = false                          // the page keeps what an earlier test typed ("secret") while its source is the same: fill it anew
     SettingsOpen()
     frame :: proc() {
         tui.TuiClear(&scr.terminal)
@@ -2858,12 +2865,13 @@ ScreenSettingsClicksTest :: proc(t: ^testing.T) {
     folder: string = fmt.tprintf("%s/amsg_screen_clicks_test", os.temp_dir(context.temp_allocator) or_else ".")
     os.remove_all(folder)
     os.set_env(SETTINGS_OVERRIDE, folder)
-    saved_current, saved_idle, saved_relay, saved_group := current, idle, relay_wanted, remembered_group
+    saved_current, saved_idle, saved_relay, saved_group, saved_password := current, idle, relay_wanted, remembered_group, remembered_password
     saved_seen_start := channels_seen
     channels_seen = {}
     defer {
         channels_seen = saved_seen_start
         remembered_group = saved_group
+        remembered_password = saved_password
         os.unset_env(SETTINGS_OVERRIDE)
         os.remove_all(folder)
         current, idle, relay_wanted = saved_current, saved_idle, saved_relay
@@ -3075,7 +3083,7 @@ ScreenSettingsSessionTest :: proc(t: ^testing.T) {
     crypto.rand_bytes(random[:])
     opened: bool = ai.MessengerOpen(m, {channel = fmt.tprintf("apply-%02x%02x%02x%02x", random[0], random[1], random[2], random[3]), name = "me", role = .HOST, lan = true}, p2p.LinkNow())
     testing.expect(t, opened)
-    saved_session, saved_current, saved_idle, saved_group, saved_seen := session, current, idle, remembered_group, channels_seen
+    saved_session, saved_current, saved_idle, saved_group, saved_seen, saved_password := session, current, idle, remembered_group, channels_seen, remembered_password
     session = new(ai.Session)
     testing.expect(t, ai.SessionInit(session, m, {}))
     channels_seen = {}
@@ -3085,6 +3093,7 @@ ScreenSettingsSessionTest :: proc(t: ^testing.T) {
         free(session)
         free(m)
         session, current, idle, remembered_group, channels_seen = saved_session, saved_current, saved_idle, saved_group, saved_seen
+        remembered_password = saved_password
         reopen_requested = false
         os.unset_env(SETTINGS_OVERRIDE)
         os.remove_all(folder)
