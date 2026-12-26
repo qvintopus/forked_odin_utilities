@@ -1062,6 +1062,8 @@ Loop :: proc(m: ^ai.Messenger) {
                     Info("no relay answered: only the same network can be found")
                 }
             }
+            config.after_host_loss = host_lost
+            defer config.after_host_loss = false
             if !ai.MessengerOpen(m, config^, now) {
                 Info("cannot reopen the socket")
                 Exit(1)

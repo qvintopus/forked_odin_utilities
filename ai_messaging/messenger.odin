@@ -11,7 +11,7 @@
 // joined by the normal p2p handshake. Messages between two guests are forwarded by the host, which also checks who is speaking.
 // The host is the weak point: when it leaves, the channel ends. A member opened as `.AUTO` takes over by closing and opening again (the tool does it with
 // `--auto-reconnect`): whoever finishes searching first hosts, the others find it. When several took over together, the hosts see each other (`HostRival`)
-// and all but one give way.
+// and all but one give way. After the loss of a host (`after_host_loss`, set by the tool) the search lasts `PROBE_OLD_HOST_MS` longer: a host that was only unreachable for a moment answers first and is rejoined.
 //
 // Finding the others: on the same computer or network by the channel name alone (discovery.odin); across the internet by pasted
 // codes (MessengerCode / MessengerUseCode, the same codes as tool/chat). Everything is non blocking after MessengerOpen (which may
@@ -55,6 +55,7 @@ SLOW_SECRET :: 32                          // hex characters (128 bits) of the s
 SLOW_VERDICT_MS :: 120000                // the verdict of the receiver comes by the mailbox
 OFFER_TIMEOUT_MS :: 30000
 STALL_TIMEOUT_MS :: 30000
+PROBE_OLD_HOST_MS :: 3000               // extra search time after the host was lost (the old host is probed for this long: it may still run and be reachable again)
 SEARCH_MS :: 1500                        // how long a newcomer asks around before it becomes the host (plus up to 700 ms of jitter)
 ASK_INTERVAL_MS :: 400
 RIVAL_ASK_MS :: 2000                                     // a host looks for another host of its channel this often (LAN)
@@ -99,6 +100,7 @@ MessengerConfig :: struct {
     freenet_poll_ms: i64,                // how often the room is read (0: the light node's default)
     freenet_file_lanes: int,             // lanes (contracts) a file on the slow path uses at once, 1 to 8 (0: 8); each is one more gateway session
     freenet_mailbox_off: bool,           // default: a slow text only fallback through the room itself (p2p.Mailbox) when no direct path opens, so Freenet needs no relay
+    after_host_loss: bool,               // this open follows the loss of the channel's host: an AUTO member waits PROBE_OLD_HOST_MS longer before it hosts, so a host that was only unreachable for a moment answers first
     use_stun: bool,                      // look up the public address for codes that are sent over the internet (blocking at open)
     receive_dir: string,                 // incoming files go here ("" refuses all)
     auto_accept: bool,                   // accept offers without asking (else a FILE_OFFERED event, then MessengerFileAnswer)
@@ -730,6 +732,7 @@ Start :: proc(m: ^Messenger, now_ms: i64) {
         // a session with the gateway, then a poll of the room: seconds before "nobody hosts here" is true
         m.search_ms += 8000 + i64(jitter[0]) * 3000 / 255
     }
+    if m.config.after_host_loss { m.search_ms += PROBE_OLD_HOST_MS }
     m.ask_ms = now_ms - ASK_INTERVAL_MS
 }
 
@@ -4530,4 +4533,21 @@ MessengerFreenetMailboxCrowdTest :: proc(t: ^testing.T) {
         time.sleep(time.Millisecond)
     }
     testing.expect(t, heard, "every text reaches the host at the edge of the room budget")
+}
+
+// After the loss of the host an AUTO member searches longer before it takes over; a first open does not
+@(test)
+MessengerProbesTheOldHostTest :: proc(t: ^testing.T) {
+    m: ^Messenger = new(Messenger)
+    defer free(m)
+    channel: string = fmt.tprintf("probe-%d", p2p.LinkNow())
+    testing.expect(t, MessengerOpen(m, {channel = channel, name = "first", role = .AUTO, lan = true}, p2p.LinkNow()))
+    MessengerUpdate(m, p2p.LinkNow())
+    first: i64 = m.search_ms
+    MessengerClose(m)
+    testing.expect(t, MessengerOpen(m, {channel = channel, name = "again", role = .AUTO, lan = true, after_host_loss = true}, p2p.LinkNow()))
+    MessengerUpdate(m, p2p.LinkNow())
+    testing.expect(t, m.search_ms >= first - 700 + PROBE_OLD_HOST_MS, "the second search is at least the probe time longer")
+    testing.expect(t, m.search_ms >= SEARCH_MS + PROBE_OLD_HOST_MS)
+    MessengerClose(m)
 }
