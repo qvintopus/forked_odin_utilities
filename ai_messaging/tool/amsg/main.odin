@@ -1001,6 +1001,7 @@ Loop :: proc(m: ^ai.Messenger) {
     announced_code: bool
     close_at: i64
     reconnect_at: i64
+    host_left_on_purpose: bool                           // with host_lost: the host closed (said goodbye), it did not just go silent
     host_lost: bool                                      // the reopening is because the host went (not a person's --reconnect, not a dismissed agent)
     for {
         now: i64 = p2p.LinkNow()
@@ -1015,8 +1016,10 @@ Loop :: proc(m: ^ai.Messenger) {
         }
         if m.ended && auto_reconnect && reconnect_at == 0 {
             // a little time and a spread, so that not everybody tries to take over the channel at the same instant
-            reconnect_at = now + 1500 + i64(os.get_pid() % 7) * 400
+            // a host that said goodbye is not coming back: only the spread, no wait that a host that was just unreachable could use
+            reconnect_at = now + (300 if m.host_said_goodbye else 1500) + i64(os.get_pid() % 7) * 400
             host_lost = true
+            host_left_on_purpose = m.host_said_goodbye
             if config.role == .GUEST {
                 Info("the host is gone: looking for it again by itself (this member only joins, because of --guest, so it waits until a host is back)")
             } else {
@@ -1062,7 +1065,7 @@ Loop :: proc(m: ^ai.Messenger) {
                     Info("no relay answered: only the same network can be found")
                 }
             }
-            config.after_host_loss = host_lost
+            config.after_host_loss = host_lost && !host_left_on_purpose
             defer config.after_host_loss = false
             if !ai.MessengerOpen(m, config^, now) {
                 Info("cannot reopen the socket")

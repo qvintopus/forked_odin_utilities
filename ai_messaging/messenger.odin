@@ -268,6 +268,7 @@ Messenger :: struct {
     probe_due_ms: i64,
     probe_rounds: int,
     ended: bool,                         // a guest lost its host (or the channel was never reachable): the program may MessengerClose and MessengerOpen again
+    host_said_goodbye: bool,             // with `ended`: the host closed on purpose (it will not be back), not a silence: a member may take over at once
     link: p2p.Link,
     phase: Phase,
     is_host: bool,
@@ -1030,6 +1031,7 @@ LinkEvents :: proc(m: ^Messenger, now_ms: i64) {
                     }
                 }
                 m.ended = true
+                m.host_said_goodbye = event.goodbye
                 EventPush(m, .ERROR, HOST_ID, "the host is gone, the channel ended (MessengerClose and MessengerOpen again to rejoin or take over)")
             }
         }
@@ -2779,6 +2781,41 @@ MessengerCodesAndFilesTest :: proc(t: ^testing.T) {
     }
     testing.expect(t, PumpUntil(nodes, back))
     testing.expect(t, os.exists(fmt.tprintf("%s/guest_in/empty.txt", folder)))
+}
+
+// A host that closes says goodbye: its guest ends at once and knows the host will not be back by itself
+@(test)
+MessengerHostGoodbyeTest :: proc(t: ^testing.T) {
+    folder: string = TempFolder("goodbye")
+    defer os.remove_all(folder)
+    defer delete(folder)
+    host: ^Node = NodeOpen({channel = "goodbye", name = "ann", role = .HOST, receive_dir = fmt.tprintf("%s/host_in", folder), auto_accept = true})
+    guest: ^Node = NodeOpen({channel = "goodbye", name = "bob", role = .GUEST, receive_dir = fmt.tprintf("%s/guest_in", folder), auto_accept = true})
+    testing.expect(t, host != nil && guest != nil)
+    defer NodeClose(host)
+    defer NodeClose(guest)
+    nodes: []^Node = {host, guest}
+    ready := proc(nodes: []^Node) -> bool {
+        return nodes[0].m.phase == .RUNNING && nodes[1].m.phase != .GATHERING && nodes[1].m.phase != .CLOSED && nodes[1].m.link.candidate_count > 0
+    }
+    testing.expect(t, PumpUntil(nodes, ready))
+    code: [p2p.CODE_TEXT_MAX]byte
+    invite: string = strings.clone(MessengerCode(host.m, code[:]))
+    defer delete(invite)
+    ok, _ := MessengerUseCode(guest.m, invite, p2p.LinkNow())
+    testing.expect(t, ok)
+    reply: string = strings.clone(MessengerCode(guest.m, code[:]))
+    defer delete(reply)
+    ok, _ = MessengerUseCode(host.m, reply, p2p.LinkNow())
+    testing.expect(t, ok)
+    connected := proc(nodes: []^Node) -> bool {
+        return nodes[0].joined == 1 && nodes[1].connected && MessengerReady(nodes[1].m)
+    }
+    testing.expect(t, PumpUntil(nodes, connected))
+    MessengerClose(host.m)
+    gone := proc(nodes: []^Node) -> bool { return nodes[0].m.ended }
+    testing.expect(t, PumpUntil(nodes[1:], gone))
+    testing.expect(t, guest.m.host_said_goodbye, "the host closed on purpose")
 }
 
 // Three members found by the channel name alone: forwarding between guests, names made unique, a file from guest to guest through
