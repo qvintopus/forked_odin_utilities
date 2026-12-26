@@ -21,11 +21,11 @@ TerminateSignalTest :: proc(t: ^testing.T) {
         fmt.println("SKIPPED: the program could not be built here:", string(build_error))
         return
     }
-    // the settings and the files of this run stay in its folder
-    os.set_env("AMSG_CONFIG_DIR", fmt.tprintf("%s/settings", folder))
-    os.set_env("AMSG_PASSWORD", "signal-test-password")
+    // the settings and the files of this run stay in its folder; the environment belongs to the child only: the other tests of this package
+    // read the process's own (a password in it turns off the "no password" popup that ScreenSettingsTest waits for)
+    environment := []string{fmt.tprintf("AMSG_CONFIG_DIR=%s/settings", folder), "AMSG_PASSWORD=signal-test-password", fmt.tprintf("HOME=%s", folder)}
     channel := fmt.tprintf("signal-test-%d", os.get_pid())
-    process, start_error := os.process_start({command = {program, channel, "--name", "t", "--headless", "--remote", "nobody", "--no-lan", "--dir", fmt.tprintf("%s/files", folder), "--remote-dir", fmt.tprintf("%s/work", folder)}})
+    process, start_error := os.process_start({env = environment, command = {program, channel, "--name", "t", "--headless", "--remote", "nobody", "--no-lan", "--dir", fmt.tprintf("%s/files", folder), "--remote-dir", fmt.tprintf("%s/work", folder)}})
     testing.expect_value(t, start_error, nil)
     if start_error != nil {
         return
